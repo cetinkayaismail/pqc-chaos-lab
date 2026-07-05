@@ -1,0 +1,113 @@
+version: '3.8'
+
+services:
+  pqc-server:
+    build: .
+    container_name: pqc-server
+    networks:
+      datacenter-net-v3:
+        ipv4_address: 192.168.224.10
+    cap_add:
+      - NET_ADMIN
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    command: bash -c "ip route add 192.168.0.0/16 via 192.168.224.254 && python3 server.py"
+    volumes:
+      - .:/app
+
+  pqc-loadbalancer:
+    build: .
+    container_name: pqc-loadbalancer
+    networks:
+      lb-net-v3:
+        ipv4_address: 192.168.223.100
+      datacenter-net-v3:
+        ipv4_address: 192.168.224.254
+    sysctls:
+      - net.ipv4.ip_forward=1
+    cap_add:
+      - NET_ADMIN
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    command: bash -c "apt-get update && apt-get install -y haproxy && ip route add 192.168.0.0/16 via 192.168.223.254 && haproxy -f haproxy.cfg && sleep infinity"
+    volumes:
+      - .:/app
+
+  pqc-firewall:
+    build: .
+    container_name: pqc-firewall
+    networks:
+      firewall-net-v3:
+        ipv4_address: 192.168.222.100
+      lb-net-v3:
+        ipv4_address: 192.168.223.254
+    sysctls:
+      - net.ipv4.ip_forward=1
+    cap_add:
+      - NET_ADMIN
+    command: bash -c "ip route add 192.168.221.0/24 via 192.168.222.254 && ip route add 192.168.224.0/24 via 192.168.223.100 && chmod +x firewall_rules.sh && ./firewall_rules.sh"
+    volumes:
+      - .:/app
+
+  pqc-edge-router:
+    build: .
+    container_name: pqc-edge-router
+    networks:
+      access-net-v3:
+        ipv4_address: 192.168.221.254
+      firewall-net-v3:
+        ipv4_address: 192.168.222.254
+    sysctls:
+      - net.ipv4.ip_forward=1
+    cap_add:
+      - NET_ADMIN
+    command: bash -c "ip route add 192.168.223.0/24 via 192.168.222.100 && ip route add 192.168.224.0/24 via 192.168.222.100 && chmod +x edge_router.sh && ./edge_router.sh"
+    volumes:
+      - .:/app
+
+  pqc-client:
+    build: .
+    container_name: pqc-client
+    networks:
+      access-net-v3:
+        ipv4_address: 192.168.221.10
+    cap_add:
+      - NET_ADMIN
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    command: bash -c "ip route add 192.168.0.0/16 via 192.168.221.254 && python3 benchmark.py"
+    volumes:
+      - .:/app
+    depends_on:
+      - pqc-server
+      - pqc-loadbalancer
+      - pqc-firewall
+      - pqc-edge-router
+
+networks:
+  access-net-v3:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 192.168.221.0/24
+  firewall-net-v3:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 192.168.222.0/24
+  lb-net-v3:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 192.168.223.0/24
+  datacenter-net-v3:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 192.168.224.0/24
